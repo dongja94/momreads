@@ -1,0 +1,28 @@
+services:
+  momreads:
+    build: .
+    image: momreads-server
+    container_name: momreads
+    restart: unless-stopped
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://momreads.begentgroup.com}
+      APP_SECRET: ${APP_SECRET:?APP_SECRET 를 .env 에 넣어 주세요}
+      # 로그인은 Begent SSO (비밀 값은 서버의 .env 에만 둔다)
+      SSO_ISSUER: ${SSO_ISSUER:-https://sso.begentgroup.com}
+      SSO_CLIENT_ID: ${SSO_CLIENT_ID:-momreads}
+      SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+      SSO_WEBHOOK_SECRET: ${SSO_WEBHOOK_SECRET:-}
+      # 쉼표로 구분한 SSO sub. 비우면 처음 로그인한 사람이 관리자
+      ADMIN_SSO_SUBS: ${ADMIN_SSO_SUBS:-}
+      # GPU 는 사용자마다 자신의 RunPod·허깅페이스를 등록해서 쓴다 (서버 전역 키 없음)
+      # MOCK_GPU=1 이면 Pod 를 만들지 않는 모의 모드
+      MOCK_GPU: ${MOCK_GPU:-}
+      # 학습 예약 시각을 한국 시간 기준으로
+      TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8112}:3000"
+    volumes:
+      - momreads-data:/data
+
+volumes:
+  momreads-data:

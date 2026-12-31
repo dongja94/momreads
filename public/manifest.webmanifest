@@ -1,0 +1,10 @@
+{
+  "name": "엄마가 읽어줄게",
+  "short_name": "엄마가 읽어줄게",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fff7ef",
+  "theme_color": "#fff7ef",
+  "lang": "ko",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

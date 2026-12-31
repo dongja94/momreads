@@ -1,0 +1,20 @@
+{
+  "name": "momreads",
+  "version": "0.1.0",
+  "description": "엄마가 읽어줄게 - 엄마 목소리 TTS로 동화를 읽어주는 웹앱",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "jszip": "^3.10.1",
+    "multer": "^1.4.5-lts.1",
+    "node-html-parser": "^6.1.13"
+  }
+}

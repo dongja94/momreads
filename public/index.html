@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff7ef">
+  <title>엄마가 읽어줄게</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar" id="topbar" hidden>
+    <a href="#/" class="brand"><img src="/icon.svg" alt="" width="32" height="32"><span>엄마가 읽어줄게</span></a>
+    <nav>
+      <a href="#/" data-nav="library">서재</a>
+      <a href="#/voice" data-nav="voice">엄마 목소리</a>
+      <a href="#/gpu" data-nav="gpu">GPU 설정</a>
+      <a href="#/admin" data-nav="admin" id="nav-admin" hidden>관리</a>
+      <a href="https://sso.begentgroup.com/account" id="nav-account" target="_blank" rel="noopener">Begent 계정 관리</a>
+      <button class="link" id="logout">로그아웃</button>
+    </nav>
+  </header>
+  <main id="app"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
