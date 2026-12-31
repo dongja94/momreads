@@ -179,7 +179,9 @@ async function viewLibrary() {
 }
 
 // ───────────────────────── ebook 만드는 법 ─────────────────────────
-const EBOOK_PROMPT = `첨부한 동영상은 종이 동화책을 표지부터 한 쪽씩 넘기며 찍은 거야. 이걸로 EPUB 3 전자책 파일을 만들어 줘.
+const EBOOK_PROMPT = `동영상 파일 위치: (여기에 동영상 파일 경로를 붙여 넣으세요. 예: C:\\Users\\내이름\\Videos\\토끼책.mp4)
+
+위 동영상은 종이 동화책을 표지부터 한 쪽씩 넘기며 찍은 거야. 이 동영상으로 EPUB 3 전자책 파일을 만들어 줘.
 
 - 책의 쪽(또는 펼친 두 쪽)마다 XHTML 파일을 하나씩 만들고, 책 순서대로 spine 에 넣어 줘.
 - 각 XHTML 에는 그 쪽의 그림(동영상에서 가장 선명한 장면을 골라 책 부분만 잘라 바르게 펴고 밝기를 맞춘 이미지) 1장과, 그 쪽에 인쇄된 글을 그대로 넣어 줘.
@@ -187,12 +189,12 @@ const EBOOK_PROMPT = `첨부한 동영상은 종이 동화책을 표지부터 �
 - 표지 이미지는 manifest 에 properties="cover-image" 로 표시해 줘.
 - 제목과 지은이는 표지에서 읽어서 메타데이터(dc:title, dc:creator)에 넣고, 언어는 ko 로 해 줘.
 - 글자를 읽기 어려운 쪽이 있으면 짐작해서 채우지 말고 몇 쪽인지 알려 줘.
-- 마지막에 .epub 파일로 내려받을 수 있게 해 줘.`;
+- 다 만들면 동영상과 같은 폴더에 "책 제목.epub" 으로 저장하고, 저장한 위치를 알려 줘.`;
 
 function viewGuide() {
   $app.innerHTML = `
     <h1>📷 종이 동화책을 ebook 으로 만들기</h1>
-    <p class="hint">집에 있는 동화책을 휴대폰으로 찍고, AI 에게 EPUB 으로 만들어 달라고 하면 돼요. 만든 파일을 서재에 올리면 엄마 목소리로 읽어 줄 수 있어요.</p>
+    <p class="hint">집에 있는 동화책을 휴대폰으로 동영상으로 찍고, <strong>Claude 데스크톱 앱</strong>에 그 동영상의 위치를 알려 주며 EPUB 으로 만들어 달라고 하면 돼요. 만든 파일을 서재에 올리면 엄마 목소리로 읽어 줄 수 있어요.</p>
 
     <div class="card warn-card">
       <h2>⚠️ 먼저 꼭 읽어 주세요 — 저작권</h2>
@@ -218,22 +220,31 @@ function viewGuide() {
     </div>
 
     <div class="card">
-      <h2>2. AI 에게 ebook 으로 만들어 달라고 하기</h2>
+      <h2>2. 동영상을 PC 로 옮기기</h2>
       <ul class="guide-list">
-        <li>동영상을 첨부할 수 있는 AI 서비스(또는 파일을 다룰 수 있는 AI 코딩 도구)에 찍은 동영상을 올려 주세요. 동영상을 받지 못하는 AI 라면 쪽마다 사진을 찍어 여러 장을 올려도 돼요.</li>
-        <li>아래 문장을 복사해서 함께 보내 주세요.</li>
+        <li>찍은 동영상을 <strong>Claude 데스크톱 앱이 설치된 PC</strong>로 옮겨 주세요. USB 케이블, 카카오톡 PC 버전의 '나에게 보내기', 구글 드라이브 같은 클라우드 중 편한 방법을 쓰면 돼요.</li>
+        <li>알아보기 쉬운 폴더(예: <code>문서\\동화책</code>)에 저장해 두세요.</li>
+        <li>파일 탐색기에서 동영상을 <strong>마우스 오른쪽 버튼으로 누르고 '경로로 복사'</strong>를 고르면 파일 위치가 복사돼요. (단축키 <code>Ctrl + Shift + C</code>) Mac 에서는 Finder 에서 <code>Option</code> 키를 누른 채 오른쪽 버튼 → '경로 이름 복사'를 골라요.</li>
       </ul>
-      <pre class="prompt-box" id="prompt">${esc(EBOOK_PROMPT)}</pre>
-      <button id="copy-prompt">📋 요청 문장 복사하기</button>
-      <p class="hint">AI 서비스에 올린 동영상이 학습에 쓰이지 않도록, 서비스의 데이터 설정을 한 번 확인해 주세요.</p>
     </div>
 
     <div class="card">
-      <h2>3. 확인하고 서재에 올리기</h2>
+      <h2>3. Claude 데스크톱 앱에 만들어 달라고 하기</h2>
       <ul class="guide-list">
-        <li>AI 가 만든 .epub 파일을 내려받아요.</li>
+        <li>동영상은 채팅창에 첨부하는 게 아니라, <strong>Claude 데스크톱 앱에 동영상 파일의 위치(경로)를 알려 줘야</strong> 만들어 줘요. Claude 데스크톱 앱은 <a href="https://claude.ai/download" target="_blank" rel="noopener">claude.ai/download</a> 에서 받을 수 있어요.</li>
+        <li>아래 요청 문장을 복사해서 Claude 데스크톱 앱에 붙여 넣고, 첫 줄의 괄호 부분을 지우고 방금 복사한 동영상 경로를 붙여 넣어 보내 주세요.</li>
+        <li>Claude 가 파일을 읽거나 저장해도 되는지 물으면 허용해 주세요. 책 한 권에 몇 분쯤 걸려요.</li>
+      </ul>
+      <pre class="prompt-box" id="prompt">${esc(EBOOK_PROMPT)}</pre>
+      <button id="copy-prompt">📋 요청 문장 복사하기</button>
+    </div>
+
+    <div class="card">
+      <h2>4. 확인하고 서재에 올리기</h2>
+      <ul class="guide-list">
+        <li>Claude 가 알려 준 위치에서 .epub 파일을 찾아요. (보통 동영상과 같은 폴더)</li>
         <li>서재에서 <strong>＋ 동화책 올리기 (EPUB)</strong> 를 눌러 올려요.</li>
-        <li>책을 열어 쪽마다 그림과 글이 맞는지 확인해 주세요. AI 가 글자를 잘못 읽을 수 있어요. 틀린 곳이 있으면 AI 에게 고쳐 달라고 한 뒤 다시 올려 주세요.</li>
+        <li>책을 열어 쪽마다 그림과 글이 맞는지 확인해 주세요. AI 가 글자를 잘못 읽을 수 있어요. 틀린 곳이 있으면 같은 대화에서 Claude 에게 몇 쪽이 어떻게 틀렸는지 알려 주고 고쳐 달라고 한 뒤 다시 올려 주세요.</li>
         <li>엄마 목소리가 준비되어 있으면 <strong>엄마 목소리로 준비하기</strong> 를 눌러요.</li>
       </ul>
       <a class="btn" href="#/">서재로 가기</a>
