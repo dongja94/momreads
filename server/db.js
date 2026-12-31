@@ -139,15 +139,13 @@ addColumn('jobs', 'worker_done', 'INTEGER NOT NULL DEFAULT 0'); // 워커가 끝
 addColumn('jobs', 'spec', 'TEXT');               // Pod 가 받아 갈 작업 명세 JSON (묶음의 대표 작업에만)
 addColumn('jobs', 'result', 'TEXT');             // 워커가 돌려준 결과 JSON
 
+// 학습·합성은 사용자가 요청하는 즉시 그 사용자의 RunPod 에서 실행한다 (예약 시각 없음)
+db.exec(`DELETE FROM settings WHERE key IN ('training_enabled','training_time','training_max_per_run','training_last_run','synth_batch_wait_sec')`);
+
 const DEFAULT_SETTINGS = {
-  training_enabled: '1',
-  training_time: '02:00',        // 매일 이 시각(서버 현지 시간)에 학습 실행
-  training_max_per_run: '3',     // 한 번에 학습할 최대 사용자 수
-  training_last_run: '',         // YYYY-MM-DD
   min_recorded_minutes: '15',    // 학습 제출에 필요한 최소 녹음 분량
   sovits_epochs: '8',
   gpt_epochs: '15',
-  synth_batch_wait_sec: '120',   // 합성 요청을 이만큼 모았다가 Pod 하나로 보낸다 (Pod 시작 비용이 커서 넉넉히)
   synth_batch_max_pages: '600',  // Pod 하나에 담을 최대 쪽수
   train_max_hours: '4',          // 학습 Pod 최대 시간. 넘으면 강제 삭제
   synth_max_minutes_base: '40',  // 합성 Pod 최대 시간 = 기본 + 쪽당 시간

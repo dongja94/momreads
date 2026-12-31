@@ -36,7 +36,7 @@ function fmtMin(sec) {
 
 const VOICE_LABEL = {
   recording: ['녹음 중', 'idle'],
-  submitted: ['학습 예약됨', 'warn'],
+  submitted: ['학습 시작 중', 'warn'],
   training: ['학습 중', 'warn'],
   ready: ['준비 완료', 'ok'],
   failed: ['학습 실패', 'bad'],
@@ -104,7 +104,7 @@ async function viewLibrary() {
   const preparingCount = books.filter(b => b.preparing).length;
   const voiceMsg = {
     recording: ['🎙️', '엄마 목소리를 녹음해 주세요', `지금까지 ${fmtMin(voice.recordedSeconds)} 녹음했어요. ${voice.minMinutes}분 이상 녹음하면 엄마 목소리를 만들 수 있어요.`, '녹음하러 가기'],
-    submitted: ['⏰', '엄마 목소리 학습이 예약되었어요', `매일 ${voice.trainingTime}에 학습을 시작해요. 다 만들어지면 동화를 엄마 목소리로 읽어 줄게요.`, '상태 보기'],
+    submitted: ['🚀', '엄마 목소리 학습을 시작하고 있어요', 'GPU 를 준비하고 있어요. 다 만들어지면 동화를 엄마 목소리로 읽어 줄게요.', '상태 보기'],
     training: ['✨', '엄마 목소리를 만들고 있어요', voice.job?.progress || '잠시만 기다려 주세요.', '상태 보기'],
     ready: ['💛', '엄마 목소리가 준비되었어요', '책을 고르면 엄마 목소리로 읽어 줄게요.', '목소리 관리'],
     failed: ['😢', '엄마 목소리 학습에 실패했어요', voice.error || '다시 제출해 주세요.', '다시 시도'],
@@ -285,7 +285,7 @@ async function viewVoice() {
       <div class="card">
         <div class="row"><h2 style="margin:0">진행 상황</h2><div class="spacer"></div>${badge(data.status)}</div>
         <div class="steps">
-          ${['① 녹음하기', `② 학습 예약 (매일 ${data.trainingTime})`, '③ GPU로 학습', '④ 엄마 목소리 완성'].map((t, i) =>
+          ${['① 녹음하기', '② 학습 요청', '③ GPU로 학습', '④ 엄마 목소리 완성'].map((t, i) =>
             `<div class="step ${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}">${t}</div>`).join('')}
         </div>
         ${data.status === 'training' && data.job?.progress ? `<p class="hint" style="margin:12px 0 0">지금: ${esc(data.job.progress)}</p>` : ''}
@@ -299,8 +299,7 @@ async function viewVoice() {
         </div>
         <div class="progress"><div style="width:${pct}%"></div></div>
         <div class="row" style="margin-top:16px">
-          ${data.status === 'submitted' ? '<button class="btn-plain" id="unsubmit">예약 취소하고 녹음 더 하기</button>'
-            : locked() ? '' : `<button id="submit" ${data.recordedSeconds < minSec || !data.gpuConfigured ? 'disabled' : ''}>${data.status === 'ready' ? '새 녹음으로 다시 학습하기' : '이 녹음으로 엄마 목소리 만들기'}</button>`}
+          ${locked() ? '' : `<button id="submit" ${data.recordedSeconds < minSec || !data.gpuConfigured ? 'disabled' : ''}>${data.status === 'ready' ? '새 녹음으로 다시 학습하기' : '이 녹음으로 엄마 목소리 만들기'}</button>`}
           ${!locked() && data.recordedSeconds < minSec ? `<span class="hint">${fmtMin(minSec - data.recordedSeconds)} 더 녹음하면 제출할 수 있어요.</span>` : ''}
         </div>
       </div>
@@ -348,13 +347,9 @@ async function viewVoice() {
       render();
     });
     $app.querySelector('#submit')?.addEventListener('click', async () => {
-      if (!confirm(`지금까지 녹음한 목소리로 학습을 예약할까요?\n매일 ${data.trainingTime}에 학습이 시작되고, 학습 중에는 녹음을 바꿀 수 없어요.`)) return;
-      try { data = { ...data, ...(await api('/api/voice/submit', { method: 'POST' })) }; toast('학습이 예약되었어요!'); render(); }
+      if (!confirm('지금까지 녹음한 목소리로 바로 학습을 시작할까요?\n\n내 RunPod 계정에 GPU Pod 가 만들어지고 사용한 만큼 요금이 나가요. 학습이 끝나면 Pod 는 자동으로 삭제돼요.\n학습 중에는 녹음을 바꿀 수 없어요.')) return;
+      try { data = { ...data, ...(await api('/api/voice/submit', { method: 'POST' })) }; toast(data.status === 'failed' ? data.error || '학습을 시작하지 못했어요.' : '학습을 시작했어요!', data.status === 'failed'); render(); }
       catch (e) { toast(e.message, true); }
-    });
-    $app.querySelector('#unsubmit')?.addEventListener('click', async () => {
-      data = { ...data, ...(await api('/api/voice/unsubmit', { method: 'POST' })) };
-      render();
     });
     $app.querySelectorAll('[data-sid]').forEach(b => b.onclick = () => go(Number(b.dataset.sid)));
   }
@@ -479,7 +474,7 @@ async function viewReader(bookId) {
     let note = '';
     if (data.voiceStatus === 'ready') {
       if (preparing) note = job.status === 'queued'
-        ? `다른 책과 함께 엄마 목소리로 준비하려고 잠깐 기다리는 중이에요. 그동안은 기본 목소리로 읽어요.`
+        ? `앞서 요청한 책을 준비하고 있어요. 끝나면 바로 이어서 준비할게요. 그동안은 기본 목소리로 읽어요.`
         : `엄마 목소리로 준비하고 있어요… (${esc(job.progress || '')}) 그동안은 기본 목소리로 읽어요.`;
       else if (missing) note = `<button class="btn-ghost btn-sm" id="synth">✨ 이 책을 엄마 목소리로 준비하기</button>`;
       else note = `💛 엄마 목소리로 읽어요${data.mock ? ' (모의 모드: 실제 목소리 대신 신호음)' : ''}`;
@@ -744,14 +739,11 @@ async function viewAdmin() {
     <div class="card">
       <h2>GPU 작업 설정 (모든 사용자 공통)</h2>
       <form id="settings">
-        <label class="switch"><input type="checkbox" name="training_enabled" ${s.training_enabled === '1' ? 'checked' : ''}> 매일 정해진 시각에 자동 학습</label>
+        <p class="hint" style="margin-top:0">학습과 합성은 사용자가 요청하는 즉시 그 사용자의 RunPod 계정에서 실행돼요.</p>
         <div class="settings-grid">
-          <label class="field">학습 시작 시각<input type="time" name="training_time" value="${esc(s.training_time)}"></label>
-          <label class="field">한 번에 학습할 최대 인원<input type="number" name="training_max_per_run" min="1" value="${esc(s.training_max_per_run)}"></label>
           <label class="field">제출 최소 녹음(분)<input type="number" name="min_recorded_minutes" min="0" value="${esc(s.min_recorded_minutes)}"></label>
           <label class="field">SoVITS 학습 epoch<input type="number" name="sovits_epochs" min="1" value="${esc(s.sovits_epochs)}"></label>
           <label class="field">GPT 학습 epoch<input type="number" name="gpt_epochs" min="1" value="${esc(s.gpt_epochs)}"></label>
-          <label class="field">합성 묶음 대기(초)<input type="number" name="synth_batch_wait_sec" min="0" value="${esc(s.synth_batch_wait_sec)}"></label>
           <label class="field">합성 Pod 하나의 최대 쪽수<input type="number" name="synth_batch_max_pages" min="1" value="${esc(s.synth_batch_max_pages)}"></label>
           <label class="field">학습 Pod 최대 시간(시간)<input type="number" name="train_max_hours" min="1" value="${esc(s.train_max_hours)}"></label>
           <label class="field">합성 Pod 기본 최대(분)<input type="number" name="synth_max_minutes_base" min="5" value="${esc(s.synth_max_minutes_base)}"></label>
@@ -759,10 +751,9 @@ async function viewAdmin() {
         </div>
         <div class="row">
           <button>저장</button>
-          <button type="button" class="btn-ghost" id="train-now">예약된 학습 지금 실행</button>
-          <button type="button" class="btn-ghost" id="synth-now">대기 중인 합성 지금 보내기</button>
+          <button type="button" class="btn-ghost" id="train-now">멈춘 학습 다시 시작</button>
+          <button type="button" class="btn-ghost" id="synth-now">대기 중인 합성 다시 보내기</button>
           <button type="button" class="btn-ghost" id="sweep-all">모든 사용자의 남은 Pod 정리</button>
-          <span class="hint">마지막 자동 실행일: ${esc(s.training_last_run || '없음')}</span>
         </div>
       </form>
     </div>
@@ -815,13 +806,12 @@ async function viewAdmin() {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = Object.fromEntries(f);
-    body.training_enabled = f.has('training_enabled');
     try { await api('/api/admin/settings', { method: 'PUT', body }); toast('저장했어요.'); viewAdmin(); }
     catch (err) { toast(err.message, true); }
   };
   $app.querySelector('#train-now').onclick = async () => {
     const r = await api('/api/admin/train-now', { method: 'POST' });
-    toast(r.started.length ? `${r.started.length}명의 학습을 시작했어요.` : '예약된 학습이 없어요.');
+    toast(r.started.length ? `${r.started.length}명의 학습을 시작했어요.` : '시작을 기다리는 학습이 없어요.');
     viewAdmin();
   };
   $app.querySelector('#sweep-all').onclick = async () => {

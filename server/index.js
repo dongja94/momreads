@@ -117,8 +117,6 @@ function voiceSummary(userId) {
     recordedSeconds: recs.reduce((s, r) => s + r.duration, 0),
     recorded: Object.fromEntries(recs.map(r => [r.sentence_id, r.duration])),
     minMinutes: Number(getSetting('min_recorded_minutes')),
-    trainingTime: getSetting('training_time'),
-    trainingEnabled: getSetting('training_enabled') === '1',
     gpuConfigured: MOCK_GPU || !!getUserGpu(userId)?.verified_at,
     hasModel: !!voice.model_ref,
     job: job || null,
@@ -168,21 +166,16 @@ app.delete('/api/voice/recordings/:sid', requireUser, (req, res) => {
   res.json(voiceSummary(req.user.id));
 });
 
-app.post('/api/voice/submit', requireUser, (req, res) => {
+// 제출하면 바로 그 사용자의 RunPod 계정에 학습 Pod 를 만든다
+app.post('/api/voice/submit', requireUser, wrap(async (req, res) => {
   const s = voiceSummary(req.user.id);
-  if (['submitted', 'training'].includes(s.status)) throw httpError(409, '이미 학습이 예약되어 있어요.');
+  if (['submitted', 'training'].includes(s.status)) throw httpError(409, '이미 학습하고 있어요.');
   if (s.recordedSeconds < s.minMinutes * 60) throw httpError(400, `녹음이 최소 ${s.minMinutes}분 이상 필요해요.`);
   if (!MOCK_GPU) gpuConfig(req.user.id); // GPU 설정이 없으면 409
   db.prepare(`UPDATE voices SET status = 'submitted', submitted_at = datetime('now'), error = NULL WHERE user_id = ?`).run(req.user.id);
+  await runTrainingBatch({ userId: req.user.id });
   res.json(voiceSummary(req.user.id));
-});
-
-app.post('/api/voice/unsubmit', requireUser, (req, res) => {
-  const v = getVoice(req.user.id);
-  if (v.status !== 'submitted') throw httpError(409, '예약된 학습이 없어요.');
-  db.prepare(`UPDATE voices SET status = ? WHERE user_id = ?`).run(v.model_file ? 'ready' : 'recording', req.user.id);
-  res.json(voiceSummary(req.user.id));
-});
+}));
 
 // ───────────────────────── 동화책 ─────────────────────────
 function canSeeBook(user, book) {
@@ -285,14 +278,21 @@ app.get('/api/books/:id/audio/:idx', requireUser, (req, res) => {
   res.set('Cache-Control', 'private, max-age=86400').sendFile(path.join(dirs.audio, String(req.user.id), String(book.id), a.file));
 });
 
+// 요청하면 바로 Pod 를 만든다 (그 사용자의 합성 Pod 가 이미 돌고 있으면 끝난 뒤 이어서)
+const kickSynthesis = () => dispatchSynthesis().catch(e => console.error('[jobs] 합성 시작 오류', e.message));
+
 app.post('/api/books/:id/synthesize', requireUser, (req, res) => {
   const book = loadBook(req);
-  res.json({ jobId: requestSynthesis(req.user.id, book.id) });
+  const jobId = requestSynthesis(req.user.id, book.id);
+  kickSynthesis();
+  res.json({ jobId });
 });
 
-// 엄마 목소리가 없는 모든 책을 한꺼번에 대기열에 (한 RunPod 작업으로 묶인다)
+// 엄마 목소리가 없는 모든 책을 한꺼번에 (Pod 하나로 묶인다)
 app.post('/api/books/synthesize-all', requireUser, (req, res) => {
-  res.json({ jobIds: requestSynthesisAll(req.user.id) });
+  const jobIds = requestSynthesisAll(req.user.id);
+  kickSynthesis();
+  res.json({ jobIds });
 });
 
 // ───────────────────────── 내 GPU 설정 (RunPod + 허깅페이스) ─────────────────────────
@@ -392,13 +392,7 @@ app.get('/api/admin/overview', requireUser, requireAdmin, (req, res) => {
 
 app.put('/api/admin/settings', requireUser, requireAdmin, json, (req, res) => {
   const b = req.body;
-  if (b.training_time !== undefined) {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.training_time)) throw httpError(400, '시간은 HH:MM 형식이어야 해요.');
-    // 시각을 바꾸면 오늘 다시 실행될 수 있도록 마지막 실행일을 지운다
-    if (b.training_time !== getSetting('training_time')) setSetting('training_last_run', '');
-    setSetting('training_time', b.training_time);
-  }
-  for (const k of ['training_max_per_run', 'min_recorded_minutes', 'sovits_epochs', 'gpt_epochs', 'synth_batch_wait_sec', 'synth_batch_max_pages',
+  for (const k of ['min_recorded_minutes', 'sovits_epochs', 'gpt_epochs', 'synth_batch_max_pages',
     'train_max_hours', 'synth_max_minutes_base', 'synth_max_seconds_per_page']) {
     if (b[k] !== undefined) {
       const n = Number(b[k]);
@@ -406,16 +400,15 @@ app.put('/api/admin/settings', requireUser, requireAdmin, json, (req, res) => {
       setSetting(k, n);
     }
   }
-  if (b.training_enabled !== undefined) setSetting('training_enabled', b.training_enabled ? '1' : '0');
   res.json({ settings: allSettings() });
 });
 
 app.post('/api/admin/train-now', requireUser, requireAdmin, wrap(async (req, res) => {
-  res.json({ started: await runTrainingBatch({ force: true }) });
+  res.json({ started: await runTrainingBatch() });
 }));
 
 app.post('/api/admin/synth-now', requireUser, requireAdmin, wrap(async (req, res) => {
-  await dispatchSynthesis({ force: true });
+  await dispatchSynthesis();
   res.json({ ok: true });
 }));
 

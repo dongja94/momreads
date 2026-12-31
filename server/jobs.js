@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { db, getSetting, setSetting, getVoice, getUserGpu } from './db.js';
+import { db, getSetting, getVoice, getUserGpu } from './db.js';
 import { dirs, MOCK_GPU, POD_IMAGE, PUBLIC_BASE_URL } from './config.js';
 import { signWorkerToken } from './auth.js';
 import { decrypt } from './secrets.js';
@@ -96,19 +96,34 @@ async function buildDataset(userId, jobId) {
   return { file: out, count: items.length };
 }
 
-/** 제출된(submitted) 사용자들의 학습을 시작한다. 스케줄러나 관리자의 "지금 실행"이 부른다. */
-export async function runTrainingBatch({ force = false } = {}) {
-  const max = Number(getSetting('training_max_per_run')) || 1;
-  const users = db.prepare(`SELECT user_id FROM voices WHERE status = 'submitted' ORDER BY submitted_at LIMIT ?`).all(max);
-  log(`학습 배치 시작 (대상 ${users.length}명${force ? ', 수동 실행' : ''})`);
+/**
+ * 제출된(submitted) 사용자의 학습을 바로 시작한다.
+ * 사용자가 "엄마 목소리 만들기"를 누르면 그 사용자만, 스케줄러는 서버 재시작 등으로 남은 submitted 를 주워 간다.
+ * 사용자마다 자기 RunPod 계정을 쓰므로 정해진 시각을 기다리거나 인원을 제한할 필요가 없다.
+ */
+const starting = new Set(); // 같은 사용자의 학습을 두 번 시작하지 않게
+export async function runTrainingBatch({ userId: onlyUser } = {}) {
+  const users = onlyUser
+    ? db.prepare(`SELECT user_id FROM voices WHERE status = 'submitted' AND user_id = ?`).all(onlyUser)
+    : db.prepare(`SELECT user_id FROM voices WHERE status = 'submitted' ORDER BY submitted_at`).all();
   const started = [];
   for (const { user_id: userId } of users) {
+    if (starting.has(userId)) continue;
+    starting.add(userId);
+    try { const id = await startTraining(userId); if (id) started.push(id); }
+    finally { starting.delete(userId); }
+  }
+  return started;
+}
+
+async function startTraining(userId) {
     if (!MOCK_GPU) {
       try { gpuConfig(userId); } catch (e) {
         db.prepare(`UPDATE voices SET status = 'failed', error = ? WHERE user_id = ?`).run(e.message, userId);
-        continue;
+        return null;
       }
     }
+    log(`학습 시작: 사용자 ${userId}`);
     const jobId = Number(db.prepare(`INSERT INTO jobs (type, user_id, status, started_at) VALUES ('train', ?, 'running', ?)`).run(userId, now()).lastInsertRowid);
     try {
       const ds = await buildDataset(userId, jobId);
@@ -134,12 +149,11 @@ export async function runTrainingBatch({ force = false } = {}) {
         db.prepare('UPDATE jobs SET pod_id = ?, gpu = ?, cost_per_hr = ?, progress = ? WHERE id = ?')
           .run(p.podId, p.gpuId, p.cost, 'GPU Pod 시작 중', jobId);
       }
-      started.push(jobId);
+      return jobId;
     } catch (e) {
       failJob(jobId, e.message);
+      return null;
     }
-  }
-  return started;
 }
 
 // ───────────────────────── 합성 (여러 책을 Pod 하나로 묶음) ─────────────────────────
@@ -175,17 +189,18 @@ export function requestSynthesisAll(userId) {
 }
 
 let dispatching = false;
-/** 대기 중인 합성을 사용자별로 묶어 Pod 하나로 보낸다 */
-export async function dispatchSynthesis({ force = false } = {}) {
+/**
+ * 대기 중인 합성을 사용자별로 묶어 Pod 하나로 바로 보낸다.
+ * 요청 직후 부르고, 스케줄러는 앞 Pod 가 끝난 뒤 남은 요청을 이어서 보낸다.
+ * "모든 책 준비하기"는 한 번에 대기열에 넣으므로 Pod 하나로 묶인다.
+ */
+export async function dispatchSynthesis() {
   if (dispatching) return;
   dispatching = true;
   try {
-    const waitSec = Number(getSetting('synth_batch_wait_sec')) || 0;
     const maxPages = Number(getSetting('synth_batch_max_pages')) || 600;
-    const users = db.prepare(`SELECT user_id, MIN(created_at) oldest FROM jobs WHERE type = 'synth' AND status = 'queued' GROUP BY user_id`).all();
-    for (const { user_id: userId, oldest } of users) {
-      const ageSec = (Date.now() - Date.parse(oldest.replace(' ', 'T') + 'Z')) / 1000;
-      if (!force && ageSec < waitSec) continue;
+    const users = db.prepare(`SELECT DISTINCT user_id FROM jobs WHERE type = 'synth' AND status = 'queued'`).all();
+    for (const { user_id: userId } of users) {
       // 이 사용자의 합성 Pod 가 이미 돌고 있으면 끝난 뒤 다음 묶음으로
       if (db.prepare(`SELECT 1 FROM jobs WHERE type = 'synth' AND user_id = ? AND status = 'running' LIMIT 1`).get(userId)) continue;
       const queued = db.prepare(`SELECT * FROM jobs WHERE type = 'synth' AND user_id = ? AND status = 'queued' ORDER BY id`).all(userId);
@@ -422,19 +437,9 @@ export async function cancelJob(jobId, why = '취소됨') {
 }
 
 // ───────────────────────── 스케줄러 ─────────────────────────
-function localDate(d = new Date()) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
+// 요청은 받는 즉시 처리한다. 스케줄러는 서버 재시작 등으로 시작하지 못하고 남은 학습만 주워 간다.
 async function schedulerTick() {
-  if (getSetting('training_enabled') !== '1') return;
-  const d = new Date();
-  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const today = localDate(d);
-  if (hhmm >= getSetting('training_time') && getSetting('training_last_run') !== today) {
-    setSetting('training_last_run', today);
-    await runTrainingBatch();
-  }
+  await runTrainingBatch();
 }
 
 export function startScheduler() {
@@ -443,7 +448,7 @@ export function startScheduler() {
   const every = (ms, fn, name) => setInterval(() => fn().catch(e => log(`${name} 오류`, e.message)), ms);
   every(30_000, schedulerTick, '스케줄러');
   every(30_000, watchPods, 'Pod 확인');
-  every(10_000, dispatchSynthesis, '합성 묶음');
+  every(10_000, dispatchSynthesis, '합성 대기열');
   every(15 * 60_000, sweepOrphanPods, 'Pod 청소');
   schedulerTick().catch(() => {});
   watchPods().catch(() => {});
