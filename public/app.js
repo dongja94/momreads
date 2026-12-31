@@ -51,6 +51,7 @@ const routes = [
   [/^#\/read\/(\d+)$/, viewReader, true],
   [/^#\/admin$/, viewAdmin, true],
   [/^#\/gpu$/, viewGpu, true],
+  [/^#\/guide$/, viewGuide, true],
 ];
 
 async function route() {
@@ -62,7 +63,7 @@ async function route() {
   if (!needAuth && me) { location.hash = '#/'; return; }
   document.getElementById('topbar').hidden = !me;
   document.getElementById('nav-admin').hidden = !me?.isAdmin;
-  const navKey = hash.startsWith('#/voice') ? 'voice' : hash.startsWith('#/admin') ? 'admin' : hash.startsWith('#/gpu') ? 'gpu' : 'library';
+  const navKey = hash.startsWith('#/voice') ? 'voice' : hash.startsWith('#/admin') ? 'admin' : hash.startsWith('#/gpu') ? 'gpu' : hash.startsWith('#/guide') ? 'guide' : 'library';
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === navKey));
   const m = hash.match(routes.find(([re]) => re.test(hash))?.[0] || /$^/);
   try {
@@ -124,6 +125,7 @@ async function viewLibrary() {
         <button class="btn-plain btn-sm" id="child">${me.childName ? '이름 바꾸기' : '아이 이름 정하기'}</button></div>
       <div class="spacer"></div>
       ${me.isAdmin ? '<label class="switch" style="margin:0"><input type="checkbox" id="pub"> 모두에게 공개</label>' : ''}
+      <a class="btn btn-plain" href="#/guide">📷 ebook 만드는 법</a>
       <label class="btn"><input type="file" id="epub" accept=".epub,application/epub+zip" hidden>＋ 동화책 올리기 (EPUB)</label>
     </div>
     ${books.length ? `<div class="books">${books.map(b => `
@@ -136,7 +138,9 @@ async function viewLibrary() {
             ${b.isPublic && !b.mine ? '<span class="badge idle">공용</span>' : ''}</div>
         </div>
       </a>`).join('')}</div>`
-    : `<div class="card empty"><div class="emoji">📚</div><p>아직 동화책이 없어요.<br>EPUB 파일로 된 동화책을 올려 주세요.</p></div>`}`;
+    : `<div class="card empty"><div class="emoji">📚</div><p>아직 동화책이 없어요.<br>EPUB 파일로 된 동화책을 올려 주세요.</p>
+      <p class="hint">집에 있는 종이 동화책은 휴대폰으로 찍어서 ebook 으로 만들 수 있어요.</p>
+      <a class="btn btn-ghost" href="#/guide">📷 ebook 만드는 법 보기</a></div>`}`;
 
   $app.querySelector('#synth-all')?.addEventListener('click', async () => {
     try {
@@ -161,13 +165,86 @@ async function viewLibrary() {
     if (!file) return;
     const fd = new FormData();
     fd.append('epub', file);
-    if ($app.querySelector('#pub')?.checked) fd.append('isPublic', '1');
+    if ($app.querySelector('#pub')?.checked) {
+      if (!confirm('모두에게 공개하면 모든 사용자가 이 책을 볼 수 있어요.\n\n구매한 책을 찍어 만든 ebook 을 공개하면 저작권법 위반이 돼요. 저작권자에게 허락을 받았거나 직접 만든 책만 공개해 주세요.\n\n공개로 올릴까요?')) { e.target.value = ''; return; }
+      fd.append('isPublic', '1');
+    }
     toast('책을 가져오는 중이에요…');
     try {
       const r = await api('/api/books', { method: 'POST', body: fd });
       toast(`「${r.book.title}」을(를) 서재에 꽂았어요!`);
       viewLibrary();
     } catch (err) { toast(err.message, true); }
+  };
+}
+
+// ───────────────────────── ebook 만드는 법 ─────────────────────────
+const EBOOK_PROMPT = `첨부한 동영상은 종이 동화책을 표지부터 한 쪽씩 넘기며 찍은 거야. 이걸로 EPUB 3 전자책 파일을 만들어 줘.
+
+- 책의 쪽(또는 펼친 두 쪽)마다 XHTML 파일을 하나씩 만들고, 책 순서대로 spine 에 넣어 줘.
+- 각 XHTML 에는 그 쪽의 그림(동영상에서 가장 선명한 장면을 골라 책 부분만 잘라 바르게 펴고 밝기를 맞춘 이미지) 1장과, 그 쪽에 인쇄된 글을 그대로 넣어 줘.
+- 글은 한 글자도 바꾸거나 요약하지 말고 책에 적힌 대로 옮겨 줘. 그림 속 글씨도 본문이면 포함해 줘. 손가락이나 그림자는 지워 줘.
+- 표지 이미지는 manifest 에 properties="cover-image" 로 표시해 줘.
+- 제목과 지은이는 표지에서 읽어서 메타데이터(dc:title, dc:creator)에 넣고, 언어는 ko 로 해 줘.
+- 글자를 읽기 어려운 쪽이 있으면 짐작해서 채우지 말고 몇 쪽인지 알려 줘.
+- 마지막에 .epub 파일로 내려받을 수 있게 해 줘.`;
+
+function viewGuide() {
+  $app.innerHTML = `
+    <h1>📷 종이 동화책을 ebook 으로 만들기</h1>
+    <p class="hint">집에 있는 동화책을 휴대폰으로 찍고, AI 에게 EPUB 으로 만들어 달라고 하면 돼요. 만든 파일을 서재에 올리면 엄마 목소리로 읽어 줄 수 있어요.</p>
+
+    <div class="card warn-card">
+      <h2>⚠️ 먼저 꼭 읽어 주세요 — 저작권</h2>
+      <ul class="guide-list">
+        <li><strong>내가 구매한 책</strong>을 <strong>우리 가족이 집에서 보려고</strong> ebook 으로 만드는 것은 괜찮아요. 저작권법 제30조의 '사적 이용을 위한 복제'에 해당해요.</li>
+        <li>하지만 이렇게 만든 ebook 을 <strong>다른 사람에게 주거나, 인터넷·단톡방·카페에 올리거나, 판매하면 저작권법 위반</strong>이에요. 친한 친구나 다른 가족에게 파일을 보내는 것도 마찬가지예요.</li>
+        <li>저작권 침해는 5년 이하의 징역 또는 5천만 원 이하의 벌금에 처해질 수 있어요 (저작권법 제136조).</li>
+        <li>어린이집·유치원·학원 등에서 여러 아이에게 들려주는 것은 '가정 안의 사적 이용'을 넘어설 수 있으니 조심해 주세요.</li>
+        <li>이 앱에 올린 책은 <strong>나만 볼 수 있어요.</strong> 다른 사용자에게 보이지 않아요.</li>
+      </ul>
+      <p class="hint">이 안내는 일반적인 내용이며 법률 자문이 아니에요. 궁금한 점은 한국저작권위원회(국번 없이 1800-5455)에 문의할 수 있어요.</p>
+    </div>
+
+    <div class="card">
+      <h2>1. 동영상 찍기</h2>
+      <ul class="guide-list">
+        <li>밝은 곳에서, 책을 책상 위에 평평하게 펴 주세요. 형광등 빛이 종이에 반사되지 않는 방향이 좋아요.</li>
+        <li>휴대폰은 책 바로 위에서 내려다보게 들어 주세요. 거치대가 있으면 훨씬 깔끔해요.</li>
+        <li><strong>표지부터 시작해서 한 쪽씩 넘기며</strong> 찍어 주세요. 쪽마다 <strong>2~3초씩 멈춰서</strong> 글자가 또렷하게 보이게 해 주세요.</li>
+        <li>펼친 두 쪽이 화면에 다 들어오게 하고, 손가락이 글자를 가리지 않게 해 주세요.</li>
+        <li>마지막 쪽과 뒤표지까지 찍으면 끝이에요. 그림책 한 권이면 보통 1~3분이면 돼요.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>2. AI 에게 ebook 으로 만들어 달라고 하기</h2>
+      <ul class="guide-list">
+        <li>동영상을 첨부할 수 있는 AI 서비스(또는 파일을 다룰 수 있는 AI 코딩 도구)에 찍은 동영상을 올려 주세요. 동영상을 받지 못하는 AI 라면 쪽마다 사진을 찍어 여러 장을 올려도 돼요.</li>
+        <li>아래 문장을 복사해서 함께 보내 주세요.</li>
+      </ul>
+      <pre class="prompt-box" id="prompt">${esc(EBOOK_PROMPT)}</pre>
+      <button id="copy-prompt">📋 요청 문장 복사하기</button>
+      <p class="hint">AI 서비스에 올린 동영상이 학습에 쓰이지 않도록, 서비스의 데이터 설정을 한 번 확인해 주세요.</p>
+    </div>
+
+    <div class="card">
+      <h2>3. 확인하고 서재에 올리기</h2>
+      <ul class="guide-list">
+        <li>AI 가 만든 .epub 파일을 내려받아요.</li>
+        <li>서재에서 <strong>＋ 동화책 올리기 (EPUB)</strong> 를 눌러 올려요.</li>
+        <li>책을 열어 쪽마다 그림과 글이 맞는지 확인해 주세요. AI 가 글자를 잘못 읽을 수 있어요. 틀린 곳이 있으면 AI 에게 고쳐 달라고 한 뒤 다시 올려 주세요.</li>
+        <li>엄마 목소리가 준비되어 있으면 <strong>엄마 목소리로 준비하기</strong> 를 눌러요.</li>
+      </ul>
+      <a class="btn" href="#/">서재로 가기</a>
+    </div>`;
+  $app.querySelector('#copy-prompt').onclick = async () => {
+    try { await navigator.clipboard.writeText(EBOOK_PROMPT); toast('요청 문장을 복사했어요!'); }
+    catch {
+      const r = document.createRange(); r.selectNodeContents($app.querySelector('#prompt'));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      toast('문장을 선택해 두었어요. 복사해서 쓰세요.');
+    }
   };
 }
 
@@ -751,6 +828,7 @@ async function viewAdmin() {
     viewAdmin();
   });
   $app.querySelectorAll('[data-pub]').forEach(c => c.onchange = async () => {
+    if (c.checked && !confirm('이 책을 모든 사용자에게 공개할까요?\n\n구매한 책을 찍어 만든 ebook 을 공개하면 저작권법 위반이 돼요. 저작권자에게 허락을 받았거나 직접 만든 책만 공개해 주세요.')) { c.checked = false; return; }
     await api(`/api/books/${c.dataset.pub}`, { method: 'PATCH', body: { isPublic: c.checked } });
     toast(c.checked ? '모두에게 공개했어요.' : '공개를 해제했어요.');
   });
