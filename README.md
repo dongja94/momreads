@@ -41,7 +41,8 @@ AI 는 두 가지로 쓸 수 있습니다 (**AI 연결** 화면, `#/ai`).
 | 요금 | 사용자의 AI 구독 (API 요금 없음) | 사용한 만큼 API 요금 |
 | 연결 | 커넥터 주소 `https://<서비스 주소>/mcp` 를 커스텀 커넥터로 추가 → Begent 로그인 → 허용 | 키를 넣으면 끝. **키는 그 기기(localStorage)에만 저장되고 서버로 보내지 않음** |
 
-- MCP 도구: `list_stories`, `get_story`, `save_story`, `create_story`, `publish_story`. AI 가 저장하면 열린 화면이 실시간(SSE)으로 바뀝니다.
+- MCP 도구: `list_stories`, `get_story`, `save_story`, `create_story`, `publish_story`, `list_my_users`. AI 가 저장하면 열린 화면이 실시간(SSE)으로 바뀝니다.
+- **AI 커넥터 계정 (가족 AI 함께 쓰기)**: 내 AI 가 없으면 AI 연결 화면의 "AI 커넥터 계정" 에 가족(커넥터를 연결한 사람)의 아이디를 쉼표로 적습니다. 그러면 AI 에게 보내는 부탁 글 끝에 `[엄마가 읽어줄게 ID: 내아이디]` 가 붙고, 그 가족 계정의 AI 가 도구에 `user:"내아이디"` 를 넣어 부르면 결과가 **내 동화**로 저장되어 내 화면에 바로 나타납니다. 권한은 맡기는 사람이 아이디를 적어야만 생기고(매 호출 확인), 커넥터 쪽에서도 "빼기" 로 끊을 수 있습니다.
 - OAuth 2.1(PKCE, 동적 등록)로 연결하고, 발급한 토큰은 `/mcp` 에서만 통합니다. AI 는 동화만 읽고 쓸 수 있고 책·녹음·GPU 설정은 건드리지 못합니다.
 - 연결 테스트: `DEV_LOGIN=1 MOCK_GPU=1 PORT=3123 PUBLIC_BASE_URL=http://localhost:3123 DATA_DIR=<임시> npm start` 후 `node test/connector.test.mjs`
 

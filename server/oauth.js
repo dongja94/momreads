@@ -100,7 +100,7 @@ function okRedirect(u) {
 }
 
 export function oauthRoutes(ctx) {
-  const { json, fail, clean, clientIp, origin, getAuth, loginUrl } = ctx;
+  const { json, fail, clean, clientIp, origin, getAuth, loginUrl, managedCount = () => 0 } = ctx;
   const base = (req) => process.env.PUBLIC_BASE_URL || origin(req);
   const resourceMeta = (req) => `${base(req)}/.well-known/oauth-protected-resource/mcp`;
 
@@ -205,7 +205,8 @@ export function oauthRoutes(ctx) {
       });
     }
     const login = '';
-    const managed = '';
+    const n = managedCount(auth.user.id);
+    const managed = n ? `<p class="muted">이 계정을 AI 커넥터 계정으로 지정한 사람이 ${n}명 있어요. 연결하면 그 사람들 부탁도 이 AI 로 처리할 수 있어요 (도구에 user 아이디를 넣어서).</p>` : '';
     page(res, {
       title: '연결 허용',
       formTarget: target,
@@ -346,7 +347,8 @@ ${who}${managed}${error ? `<p class="error">${esc(error)}</p>` : ''}
 
   // 웹 "AI 연결" 화면용
   const listGrants = (auth) => q.grantsOf.all(auth.user.id).map((g) => ({ id: g.id, name: g.client_name, ai: aiKey(g.client_name), createdAt: g.created_at, lastUsed: g.last_used }));
-  const connectedAis = (auth) => [...new Set(q.grantsOf.all(auth.user.id).map((g) => aiKey(g.client_name)).filter(Boolean))];
+  // 내 계정 + 내가 지정한 커넥터 계정(대리)에 연결된 AI
+  const connectedAis = (auth, connectorIds = []) => [...new Set([auth.user.id, ...connectorIds].flatMap((id) => q.grantsOf.all(id)).map((g) => aiKey(g.client_name)).filter(Boolean))];
   function dropGrant(auth, id) {
     const r = q.deleteGrant.run(Number(id), auth.user.id);
     if (!r.changes) fail(404, '연결이 없습니다');

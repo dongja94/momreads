@@ -1,5 +1,5 @@
 // 커넥터 e2e 테스트: claude.ai 가 하는 순서대로 OAuth 연결 → MCP 도구(동화 만들기·고치기·서재에 올리기) → 실시간 이벤트 → 끊기.
-// claude-connector-mcp 스킬의 test-connector.mjs 를 momreads 에 맞춘 것 (대리 기능은 없음).
+// claude-connector-mcp 스킬의 test-connector.mjs 를 momreads 에 맞춘 것 (AI 커넥터 계정 = 대리 포함).
 // 실행: DEV_LOGIN=1 MOCK_GPU=1 PORT=3123 PUBLIC_BASE_URL=http://localhost:3123 DATA_DIR=<임시> npm start
 //       BASE=http://localhost:3123 node test/connector.test.mjs
 import crypto from 'node:crypto';
@@ -17,6 +17,7 @@ async function login(name) {
 }
 const C1 = await login('테스트엄마1');
 const C2 = await login('테스트엄마2');
+const C3 = await login('테스트엄마3');
 const api = async (cookie, method, url, body) => {
   const r = await fetch(B + url, { method, headers: { cookie, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, ...(await r.json().catch(() => ({}))) };
@@ -79,7 +80,7 @@ const tool = async (tok, name, args) => { const x = await mcp(tok, 'tools/call',
 const init = await mcp(AT, 'initialize', { protocolVersion: '2025-06-18' });
 ok(init.serverInfo?.name === 'momreads' && init.instructions.includes('save_story'), 'initialize');
 const list = await mcp(AT, 'tools/list', {});
-ok(['list_stories', 'get_story', 'save_story', 'create_story', 'publish_story'].every((n) => list.tools.some((t) => t.name === n)) && list.tools.length === 5, 'tools/list (5 tools)');
+ok(['list_stories', 'get_story', 'save_story', 'create_story', 'publish_story', 'list_my_users'].every((n) => list.tools.some((t) => t.name === n)) && list.tools.length === 6, 'tools/list (6 tools)');
 r = await fetch(B + '/api/stories', { headers: { authorization: 'Bearer ' + AT } });
 ok(r.status === 401, 'OAuth token does not work on /api');
 
@@ -151,6 +152,42 @@ ok(!t.err && t.text.includes('구름 빵'), 'create_story');
 await new Promise((ok2) => setTimeout(ok2, 300));
 ac.abort();
 ok(events.filter(([e, d]) => e === 'story-updated' && d.storyId === story.id).length >= 4, `live events received (${events.length})`);
+
+// ---- 4b) AI 커넥터 계정 (대리): 엄마2 가 엄마1 의 AI 를 빌려 쓴다
+t = await tool(AT, 'list_stories', { user: '테스트엄마2' });
+ok(t.err && t.text.includes('AI 커넥터 계정'), 'not delegated → refused');
+const tNo = await tool(AT, 'list_stories', { user: '없는사람' });
+ok(tNo.err && tNo.text.replace('없는사람', 'X') === t.text.replace('테스트엄마2', 'X'), 'missing id → same message as undelegated');
+let cs = await api(C2, 'PUT', '/api/me/connector', { usernames: '없는사람' });
+ok(cs.status === 404 && cs.error.includes('없는사람'), 'PUT connector: unknown id → 404');
+cs = await api(C2, 'PUT', '/api/me/connector', { usernames: '테스트엄마1, 테스트엄마2,테스트엄마3' });
+ok(cs.myId === '테스트엄마2' && cs.accounts.map((u) => u.username).join() === '테스트엄마1,테스트엄마3', 'PUT connector: comma list, self dropped');
+ok((await api(C1, 'GET', '/api/me/connector')).managed.some((u) => u.username === '테스트엄마2'), 'connector side sees managed user');
+ok((await api(C2, 'GET', '/api/me')).user.connectors.length === 2, '/api/me shows connectors');
+ok((await mcp(AT, 'initialize', {})).instructions.includes('user="테스트엄마2"'), 'instructions list delegating users');
+t = await tool(AT, 'list_my_users', {});
+ok(t.text.includes('user="테스트엄마2"'), 'list_my_users');
+t = await tool(AT, 'list_stories', { user: '테스트엄마2' });
+ok(!t.err && t.text.startsWith('[테스트엄마2 (테스트엄마2) 님으로 처리]') && t.text.includes(`#${other.id}`), 'delegated list_stories (prefixed, target stories)');
+t = await tool(AT, 'get_story', { user: '테스트엄마2', story_id: other.id });
+ok(!t.err && t.text.includes('비밀') && t.text.includes('user="테스트엄마2"'), 'delegated get_story (next-call hint has user)');
+t = await tool(AT, 'get_story', { user: '테스트엄마2', story_id: story.id });
+ok(t.err, "delegation can't reach the connector's own story via target");
+t = await tool(AT, 'save_story', { user: '테스트엄마2', story_id: other.id, pages: pages.slice(0, 3) });
+let o = (await api(C2, 'GET', `/api/stories/${other.id}`)).story;
+ok(!t.err && o.pages.length === 3 && o.lastBy.includes('테스트엄마1'), 'delegated save_story → saved for user2, by notes connector account');
+t = await tool(AT, 'create_story', { user: '테스트엄마2', title: '빌린 AI 동화', idea: '가족 AI', pages: pages.slice(0, 2) });
+ok(!t.err && (await api(C2, 'GET', '/api/stories')).stories.some((x) => x.title === '빌린 AI 동화'), 'delegated create_story lands in user2 list');
+ok(!(await api(C1, 'GET', '/api/stories')).stories.some((x) => x.title === '빌린 AI 동화'), 'not in connector list');
+ok((await api(C2, 'GET', '/api/ai/grants')).connected.includes('claude'), "user2 grants.connected includes connector account's Claude");
+t = await tool(AT, 'list_stories', { user: '테스트엄마3' });
+ok(t.err, 'user3 did not delegate to user1 → refused');
+// 커넥터 쪽에서 빼기 → 바로 막힘
+await api(C1, 'DELETE', `/api/me/connector/managed/${cs.accounts.length && (await api(C1, 'GET', '/api/me/connector')).managed.find((u) => u.username === '테스트엄마2').id}`);
+t = await tool(AT, 'list_stories', { user: '테스트엄마2' });
+ok(t.err && (await api(C2, 'GET', '/api/me/connector')).accounts.map((u) => u.username).join() === '테스트엄마3', 'managed removed → refused immediately');
+cs = await api(C2, 'PUT', '/api/me/connector', { usernames: '' });
+ok(cs.accounts.length === 0, 'clear connectors');
 
 // ---- 5) 연결 목록·끊기
 const g = await api(C1, 'GET', '/api/ai/grants');

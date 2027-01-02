@@ -17,6 +17,7 @@ import { SCRIPT, SENTENCE_BY_ID } from './script.js';
 import { oauthRoutes } from './oauth.js';
 import { mcpRoutes } from './mcp.js';
 import { subscribe } from './live.js';
+import { userId$, connectorsOf, managedBy, setConnectors, dropManaged } from './connectors.js';
 import { listStories, getStory, createStory, saveStory, setPending, restoreVersion, deleteStory, publishStory } from './stories.js';
 import {
   startScheduler, runTrainingBatch, requestSynthesis, requestSynthesisAll, dispatchSynthesis, saveSynthAudio, cancelJob,
@@ -39,7 +40,8 @@ const oauth = oauthRoutes({
   clean: (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, n),
   clientIp: (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress,
   origin: () => PUBLIC_BASE_URL,
-  getAuth: (req) => (req.user ? { user: { id: req.user.id, username: req.user.username || req.user.email || `user${req.user.id}`, name: req.user.name || '' } } : null),
+  getAuth: (req) => (req.user ? { user: { id: req.user.id, username: userId$(req.user), name: req.user.name || '' } } : null),
+  managedCount: (id) => managedBy(id).length,
   loginUrl: (ret) => (DEV_LOGIN && !process.env.SSO_CLIENT_ID ? `/auth/dev-login?return=${encodeURIComponent(ret)}` : `/auth/sso/start?return=${encodeURIComponent(ret)}`),
 });
 const mcp = mcpRoutes({ json: rawJson, oauth });
@@ -125,7 +127,10 @@ app.post('/api/auth/logout', (req, res) => {
   endSession(req, res);
   res.json({ redirect: process.env.SSO_CLIENT_ID ? sso.logoutUrl(`${PUBLIC_BASE_URL}/`) : '/' });
 });
-app.get('/api/me', (req, res) => res.json({ user: publicUser(req.user) || null, devLogin: DEV_LOGIN, ssoAccountUrl: sso.ssoAccountUrl }));
+app.get('/api/me', (req, res) => res.json({
+  user: req.user ? { ...publicUser(req.user), myId: userId$(req.user), connectors: connectorsOf(req.user.id).map((u) => u.username) } : null,
+  devLogin: DEV_LOGIN, ssoAccountUrl: sso.ssoAccountUrl,
+}));
 app.patch('/api/me', requireUser, json, (req, res) => {
   if (req.body.childName !== undefined) {
     db.prepare('UPDATE users SET child_name = ? WHERE id = ?').run(String(req.body.childName).trim().slice(0, 30) || null, req.user.id);
@@ -347,8 +352,14 @@ app.delete('/api/stories/:id', requireUser, (req, res) => { deleteStory(req.user
 // 연결된 AI (웹 "AI 연결" 화면)
 app.get('/api/ai/grants', requireUser, (req, res) => {
   const auth = { user: { id: req.user.id } };
-  res.json({ grants: oauth.listGrants(auth), connected: oauth.connectedAis(auth), mcpUrl: `${PUBLIC_BASE_URL}/mcp` });
+  res.json({ grants: oauth.listGrants(auth), connected: oauth.connectedAis(auth, connectorsOf(req.user.id).map((u) => u.id)), mcpUrl: `${PUBLIC_BASE_URL}/mcp` });
 });
+
+// AI 커넥터 계정 (대리): 다른 사람 계정의 AI 가 나 대신 동화를 만들게 한다 (쉼표로 여러 명)
+const connectorState = (u) => ({ myId: userId$(u), accounts: connectorsOf(u.id), managed: managedBy(u.id) });
+app.get('/api/me/connector', requireUser, (req, res) => res.json(connectorState(req.user)));
+app.put('/api/me/connector', requireUser, json, (req, res) => { setConnectors(req.user, req.body?.usernames); res.json(connectorState(req.user)); });
+app.delete('/api/me/connector/managed/:id', requireUser, (req, res) => { dropManaged(req.user, req.params.id); res.json(connectorState(req.user)); });
 app.delete('/api/ai/grants/:id', requireUser, (req, res) => { oauth.dropGrant({ user: { id: req.user.id } }, req.params.id); res.json({ ok: true }); });
 
 // ───────────────────────── 내 GPU 설정 (RunPod + 허깅페이스) ─────────────────────────

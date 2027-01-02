@@ -22,7 +22,8 @@ export function stopLive() { es?.close(); es = null; handlers.clear(); }
 // 로그인 뒤 한 번: 커넥터가 연결된 AI 를 켠다
 export async function syncAis(api, toast) {
   try {
-    const r = await api('/api/ai/grants');
+    const [r, c] = await Promise.all([api('/api/ai/grants'), api('/api/me/connector')]);
+    aiConf.forUser = c.accounts.length ? c.myId : '';
     const fresh = syncConnectedAis(r.connected);
     if (fresh.length) toast(`${fresh.map((k) => AIS[k].name).join(', ')} 커넥터가 연결되어 있어 동화 만들기에 쓸 수 있게 켰어요.`);
   } catch { /* 무시 */ }
@@ -272,9 +273,43 @@ export async function viewStory(ctx, id) {
 // ───────────────────────── AI 연결 설정 ─────────────────────────
 export async function viewAiSettings(ctx) {
   const { $app, api, toast } = ctx;
-  const r = await api('/api/ai/grants');
+  const [r, c] = await Promise.all([api('/api/ai/grants'), api('/api/me/connector')]);
+  aiConf.forUser = c.accounts.length ? c.myId : '';
   syncConnectedAis(r.connected);
   const mcpUrl = r.mcpUrl;
+
+  // 👪 AI 커넥터 계정 (대리): 가족의 AI 를 빌려 쓴다. 그 사람 계정에 연결된 AI 가 내 동화를 만들어 내 화면에 넣어 준다
+  const connIn = h('input', { type: 'text', value: c.accounts.map((u) => u.username).join(', '), placeholder: '예: 아빠아이디, 할머니아이디 (쉼표로 여러 개, 비우면 내 계정만)', autocomplete: 'off' });
+  const saveConn = async (v) => {
+    try {
+      const x = await api('/api/me/connector', { method: 'PUT', body: { usernames: v } });
+      aiConf.forUser = x.accounts.length ? x.myId : '';
+      toast(x.accounts.length ? `${x.accounts.map((u) => u.name || u.username).join(', ')} 님의 AI 를 함께 쓸게요.` : '내 계정의 AI 만 써요.');
+      viewAiSettings(ctx);
+    } catch (e) { toast(e.message); }
+  };
+  const connPanel = h('div', { class: 'card' },
+    h('h2', { text: '👪 AI 커넥터 계정 (가족 AI 함께 쓰기)' }),
+    h('p', { text: '내 AI 가 없거나 가족의 Claude·ChatGPT·Gemini 를 빌려 쓰고 싶으면, 그 AI 에 커넥터를 연결한 사람의 아이디를 적으세요. 그 사람 AI 가 만든 동화가 내 "동화 만들기" 에 바로 들어와요.' }),
+    h('p', { class: 'hint' }, '내 아이디: ', h('strong', { text: c.myId }), ' ',
+      h('button', { class: 'btn-plain btn-sm', text: '📋 복사', onclick: async () => { await copyText(c.myId); toast('내 아이디를 복사했어요.'); } })),
+    h('label', { class: 'field' }, 'AI 커넥터 계정 아이디', connIn),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn-sm', text: '저장', onclick: () => saveConn(connIn.value) }),
+      c.accounts.length ? h('button', { class: 'btn-plain btn-sm', text: '비우기', onclick: () => saveConn('') }) : null),
+    h('p', { class: 'hint', text: c.accounts.length
+      ? `AI 를 고르면 부탁 글 끝에 "[엄마가 읽어줄게 ID: ${c.myId}]" 가 붙어요. 그러면 ${c.accounts.map((u) => u.name || u.username).join(', ')} 님 계정으로 연결된 AI 가 내 동화로 처리해요. 그 AI 앱(그 사람의 Claude 등)에서 부탁 글을 붙여 넣으면 돼요.`
+      : '비워 두면 내 계정으로 연결한 AI 만 써요. 적은 사람은 내 동화를 AI 로 읽고 고칠 수 있게 되니 믿는 가족만 적으세요.' }),
+    c.managed.length ? h('div', {},
+      h('h3', { text: '내 AI 를 함께 쓰는 사람' }),
+      h('p', { class: 'hint', text: '이 사람들이 나를 AI 커넥터 계정으로 적었어요. 내 AI 에 그 사람 부탁 글을 붙여 넣으면 그 사람 동화로 저장돼요.' }),
+      c.managed.map((u) => h('div', { class: 'row version' },
+        h('div', { style: 'flex:1' }, h('strong', { text: u.name || u.username }), ' ', h('span', { class: 'hint', text: u.username })),
+        h('button', { class: 'btn-plain btn-sm', text: '빼기', onclick: async () => {
+          if (!confirm(`${u.name || u.username} 님이 더 이상 내 AI 를 쓰지 못하게 할까요?`)) return;
+          await api(`/api/me/connector/managed/${u.id}`, { method: 'DELETE' });
+          viewAiSettings(ctx);
+        } })))) : null);
 
   const conn = Object.entries(AIS).map(([k, ai]) => {
     const on = h('input', { type: 'checkbox', checked: aiConf.enabled.includes(k) });
@@ -332,6 +367,7 @@ export async function viewAiSettings(ctx) {
       conn,
       h('h3', { text: '연결된 AI' }),
       grants),
+    connPanel,
     h('div', { class: 'card' },
       h('h2', { text: '② API 키로 바로 쓰기 (선택)' }),
       h('p', { text: 'API 키가 있으면 다른 앱을 열지 않고 이 화면에서 바로 동화를 만들 수 있어요.' }),

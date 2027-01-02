@@ -11,6 +11,7 @@ const PROVIDER = `${NS}.ai`;        // 마지막으로 고른 커넥터 AI
 const ENABLED = `${NS}.ais`;        // 쓰는 커넥터 AI 들
 const SEEN = `${NS}.aisSeen`;       // 연결을 보고 자동으로 켠 적 있는 AI
 const LAST_API = `${NS}.apiAi`;     // 마지막으로 고른 API
+const FOR = `${NS}.connectorFor`;   // 다른 사람 AI(커넥터 계정)를 빌려 쓸 때 요청 글에 붙일 내 아이디
 const keyName = (p) => `${NS}.apiKey.${p}`;
 const modelName = (p) => `${NS}.model.${p}`;
 
@@ -80,6 +81,9 @@ export const AIS = {
 };
 
 export const aiConf = {
+  // 커넥터 계정(대리)
+  get forUser() { return localStorage.getItem(FOR) || ''; },
+  set forUser(v) { if (v) localStorage.setItem(FOR, v); else localStorage.removeItem(FOR); },
   // API 키 방식
   keyOf(p) { return localStorage.getItem(keyName(p)) || ''; },
   setKey(p, v) { if (v && v.trim()) localStorage.setItem(keyName(p), v.trim()); else localStorage.removeItem(keyName(p)); },
@@ -167,10 +171,16 @@ export const chooseApi = ({ title = '어느 AI API 로 할까요?' } = {}) =>
 export const apiLabel = (p) => `${API_AIS[p].name} (${aiConf.modelOf(p).replace(/^claude-/, '')})`;
 
 // ---------- (1) 커넥터 방식: 고른 AI 앱·웹으로 요청을 넘긴다 ----------
+// AI 커넥터 계정(다른 사람 AI)을 정했으면 요청 글 끝에 내 아이디를 붙인다 (AI 가 도구에 user 로 넘긴다)
+export function withMyId(prompt) {
+  const id = aiConf.forUser;
+  return id && aiCan('connector') ? `${prompt}\n\n[엄마가 읽어줄게 ID: ${id}] 엄마가 읽어줄게 커넥터 도구를 부를 때마다 user:"${id}" 를 꼭 넣어 줘.` : prompt;
+}
+
 // 토스트로 보여 줄 글을 돌려준다. null 이면 안내 창이 대신 알린다
 export function sendToAi(text) {
   const ai = aiConf.ai;
-  const prompt = text;
+  const prompt = withMyId(text);
   copyText(prompt);
   if (native?.askAi) { // Android WebView: 그 AI 앱으로 공유 (없으면 웹)
     native.askAi(aiConf.provider, prompt);
