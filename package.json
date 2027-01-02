@@ -6,7 +6,8 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
-    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js"
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
+    "test:connector": "node test/connector.test.mjs"
   },
   "engines": {
     "node": ">=22.13"

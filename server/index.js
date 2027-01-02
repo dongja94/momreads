@@ -14,6 +14,10 @@ import { listGpus } from './runpod.js';
 import { ensurePrivateRepo } from './hf.js';
 import { importEpub } from './epub.js';
 import { SCRIPT, SENTENCE_BY_ID } from './script.js';
+import { oauthRoutes } from './oauth.js';
+import { mcpRoutes } from './mcp.js';
+import { subscribe } from './live.js';
+import { listStories, getStory, createStory, saveStory, setPending, restoreVersion, deleteStory, publishStory } from './stories.js';
 import {
   startScheduler, runTrainingBatch, requestSynthesis, requestSynthesisAll, dispatchSynthesis, saveSynthAudio, cancelJob,
   saveTrainResult, workerDone, sweepOrphanPods, gpuConfig, DEFAULT_GPU_IDS,
@@ -22,6 +26,31 @@ import {
 const app = express();
 app.disable('x-powered-by');
 app.use(sessionMiddleware);
+
+// ───────────────────────── AI 커넥터 (OAuth + MCP) ─────────────────────────
+// Claude·ChatGPT·Gemini 가 커스텀 커넥터로 /mcp 에 붙는다. OAuth 토큰은 /mcp 에서만 통한다 (/api 는 세션 쿠키만 본다).
+const rawJson = (res, status, obj, headers = {}) => {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(JSON.stringify(obj));
+};
+const oauth = oauthRoutes({
+  json: rawJson,
+  fail: (status, msg) => { throw httpError(status, msg); },
+  clean: (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, n),
+  clientIp: (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress,
+  origin: () => PUBLIC_BASE_URL,
+  getAuth: (req) => (req.user ? { user: { id: req.user.id, username: req.user.username || req.user.email || `user${req.user.id}`, name: req.user.name || '' } } : null),
+  loginUrl: (ret) => (DEV_LOGIN && !process.env.SSO_CLIENT_ID ? `/auth/dev-login?return=${encodeURIComponent(ret)}` : `/auth/sso/start?return=${encodeURIComponent(ret)}`),
+});
+const mcp = mcpRoutes({ json: rawJson, oauth });
+app.use((req, res, next) => {
+  const url = new URL(req.originalUrl, 'http://local');
+  if (url.pathname === '/mcp') return mcp.handle(req, res).catch(next);
+  if (url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/oauth-')) {
+    return oauth.handle(req, res, url).then((done) => { if (!done) next(); }).catch((e) => rawJson(res, e.status || 500, { error: e.status ? e.message : '서버 오류' }));
+  }
+  next();
+});
 
 const upload = multer({ dest: dirs.tmp, limits: { fileSize: 200 * 1024 * 1024 } });
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -87,7 +116,8 @@ if (DEV_LOGIN) {
     const name = String(req.query.name || '개발엄마');
     const user = upsertSsoUser({ sub: `dev-${name}`, name, preferred_username: name, email: `${name}@dev.local` });
     startSession(res, user);
-    res.redirect('/');
+    const ret = String(req.query.return || '/');
+    res.redirect(ret.startsWith('/') && !ret.startsWith('//') ? ret : '/');
   });
 }
 
@@ -294,6 +324,32 @@ app.post('/api/books/synthesize-all', requireUser, (req, res) => {
   kickSynthesis();
   res.json({ jobIds });
 });
+
+// ───────────────────────── 동화 만들기 (AI 와 함께) ─────────────────────────
+// API 키 방식은 브라우저가 AI 를 직접 부르고 결과를 여기로 저장한다. 커넥터 방식은 AI 가 /mcp 도구로 같은 함수를 부른다.
+app.get('/api/events', requireUser, (req, res) => subscribe(req, res));
+app.get('/api/stories', requireUser, (req, res) => res.json({ stories: listStories(req.user.id) }));
+app.post('/api/stories', requireUser, json, (req, res) => res.json({ story: createStory(req.user.id, req.body || {}) }));
+app.get('/api/stories/:id', requireUser, (req, res) => res.json({ story: getStory(req.user.id, req.params.id) }));
+app.put('/api/stories/:id', requireUser, json, (req, res) => {
+  const { title, idea, author, pages, by, request } = req.body || {};
+  res.json({ story: saveStory(req.user.id, req.params.id, { title, idea, author, pages, by: by || (pages ? '✍️ 직접 고침' : undefined), request }) });
+});
+app.post('/api/stories/:id/pending', requireUser, json, (req, res) => {
+  const { kind, request, ai } = req.body || {};
+  if (kind && !['generate', 'revise'].includes(kind)) throw httpError(400, 'kind 는 generate 또는 revise 예요.');
+  res.json({ story: setPending(req.user.id, req.params.id, { kind, request, ai }) });
+});
+app.post('/api/stories/:id/restore', requireUser, json, (req, res) => res.json({ story: restoreVersion(req.user.id, req.params.id, req.body?.version) }));
+app.post('/api/stories/:id/publish', requireUser, wrap(async (req, res) => res.json(await publishStory(req.user.id, req.params.id))));
+app.delete('/api/stories/:id', requireUser, (req, res) => { deleteStory(req.user.id, req.params.id); res.json({ ok: true }); });
+
+// 연결된 AI (웹 "AI 연결" 화면)
+app.get('/api/ai/grants', requireUser, (req, res) => {
+  const auth = { user: { id: req.user.id } };
+  res.json({ grants: oauth.listGrants(auth), connected: oauth.connectedAis(auth), mcpUrl: `${PUBLIC_BASE_URL}/mcp` });
+});
+app.delete('/api/ai/grants/:id', requireUser, (req, res) => { oauth.dropGrant({ user: { id: req.user.id } }, req.params.id); res.json({ ok: true }); });
 
 // ───────────────────────── 내 GPU 설정 (RunPod + 허깅페이스) ─────────────────────────
 function gpuSummary(userId) {

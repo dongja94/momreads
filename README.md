@@ -25,6 +25,26 @@
 
 엄마 목소리가 준비되기 전에는 브라우저 내장 한국어 TTS 로 읽어 줍니다.
 
+## AI 와 함께 동화 만들기
+
+앱의 **동화 만들기** 화면(`#/create`)에서 제목과 간단한 이야기를 쓰면 AI 가 그림책 동화(8~14쪽, 쪽마다 글 + 이모지)로 써 줍니다.
+
+1. 제목·간단한 이야기 → **AI 에게 동화 만들어 달라고 하기**
+2. 고치고 싶은 점을 써서 **AI 에게 고쳐 달라고 하기** (글과 이모지를 직접 고칠 수도 있음). 고칠 때마다 버전이 남아 되돌릴 수 있습니다.
+3. 마음에 들면 **확정하고 서재에 올리기** → 서버가 EPUB(표지 + 쪽마다 이모지 그림)을 만들어 내 서재에 넣습니다. 그 뒤 엄마 목소리로 준비하면 됩니다.
+
+AI 는 두 가지로 쓸 수 있습니다 (**AI 연결** 화면, `#/ai`).
+
+| | 커넥터 방식 | API 키 방식 |
+|---|---|---|
+| 누가 쓰나 | 사용자의 Claude·ChatGPT·Gemini 앱/웹이 우리 MCP 커넥터로 동화를 읽고 저장 | 브라우저가 사용자의 API 키로 Claude·GPT·Gemini API 를 직접 호출 |
+| 요금 | 사용자의 AI 구독 (API 요금 없음) | 사용한 만큼 API 요금 |
+| 연결 | 커넥터 주소 `https://<서비스 주소>/mcp` 를 커스텀 커넥터로 추가 → Begent 로그인 → 허용 | 키를 넣으면 끝. **키는 그 기기(localStorage)에만 저장되고 서버로 보내지 않음** |
+
+- MCP 도구: `list_stories`, `get_story`, `save_story`, `create_story`, `publish_story`. AI 가 저장하면 열린 화면이 실시간(SSE)으로 바뀝니다.
+- OAuth 2.1(PKCE, 동적 등록)로 연결하고, 발급한 토큰은 `/mcp` 에서만 통합니다. AI 는 동화만 읽고 쓸 수 있고 책·녹음·GPU 설정은 건드리지 못합니다.
+- 연결 테스트: `DEV_LOGIN=1 MOCK_GPU=1 PORT=3123 PUBLIC_BASE_URL=http://localhost:3123 DATA_DIR=<임시> npm start` 후 `node test/connector.test.mjs`
+
 ## 종이 동화책을 ebook 으로 만드는 법
 
 앱의 **ebook 만들기** 화면(`#/guide`)에 같은 안내와 복사용 요청 문장이 있습니다.
@@ -81,7 +101,12 @@
 | `worker/pod_boot.sh` | Pod 시작 스크립트: 실행 환경 복원·설치 |
 | `worker/momreads_task.py` | Pod 워커: 학습(→ 허깅페이스 업로드), 합성(허깅페이스에서 모델 다운로드) |
 | `deploy/` | nginx 설정 예시 |
+| `server/stories.js` | AI 와 함께 만드는 동화: 초안·버전 저장, EPUB 만들어 서재에 올리기 |
+| `server/oauth.js`, `server/mcp.js` | AI 커넥터: OAuth 인가 서버, MCP 도구 |
+| `server/live.js` | 실시간 알림 (SSE) |
+| `public/ai.js`, `public/create.js` | AI 연동(커넥터·API 키) 계층, 동화 만들기·AI 연결 화면 |
 | `samples/` | 시험용 EPUB 생성, 가짜 RunPod·허깅페이스 서버 |
+| `test/` | 커넥터 e2e 테스트 |
 
 ## 사용자가 준비할 것 (GPU 설정 화면)
 

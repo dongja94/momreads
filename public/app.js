@@ -1,4 +1,5 @@
-// 엄마가 읽어줄게 - 프론트엔드 (빌드 도구 없는 단일 파일)
+// 엄마가 읽어줄게 - 프론트엔드 (빌드 도구 없음)
+import { viewStories, viewStory, viewAiSettings, syncAis, stopLive } from './create.js';
 const $app = document.getElementById('app');
 let me = null;
 let devLogin = false;
@@ -52,7 +53,17 @@ const routes = [
   [/^#\/admin$/, viewAdmin, true],
   [/^#\/gpu$/, viewGpu, true],
   [/^#\/guide$/, viewGuide, true],
+  [/^#\/create$/, () => viewStories(ctx()), true],
+  [/^#\/create\/(\d+)$/, id => viewStory(ctx(), id), true],
+  [/^#\/ai$/, () => viewAiSettings(ctx()), true],
 ];
+// 분리된 화면 모듈(create.js)에 넘기는 공용 도구. onCleanup 은 화면을 떠날 때 부를 함수를 더한다
+function ctx() {
+  return {
+    $app, api, toast, me,
+    onCleanup(fn) { const prev = cleanup; cleanup = () => { try { prev?.(); } finally { fn(); } }; },
+  };
+}
 
 async function route() {
   if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
@@ -63,7 +74,7 @@ async function route() {
   if (!needAuth && me) { location.hash = '#/'; return; }
   document.getElementById('topbar').hidden = !me;
   document.getElementById('nav-admin').hidden = !me?.isAdmin;
-  const navKey = hash.startsWith('#/voice') ? 'voice' : hash.startsWith('#/admin') ? 'admin' : hash.startsWith('#/gpu') ? 'gpu' : hash.startsWith('#/guide') ? 'guide' : 'library';
+  const navKey = hash.startsWith('#/voice') ? 'voice' : hash.startsWith('#/admin') ? 'admin' : hash.startsWith('#/gpu') ? 'gpu' : hash.startsWith('#/guide') ? 'guide' : hash.startsWith('#/create') ? 'create' : hash.startsWith('#/ai') ? 'ai' : 'library';
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === navKey));
   const m = hash.match(routes.find(([re]) => re.test(hash))?.[0] || /$^/);
   try {
@@ -76,6 +87,7 @@ async function route() {
 document.getElementById('logout').onclick = async () => {
   const r = await api('/api/auth/logout', { method: 'POST' }).catch(() => ({}));
   me = null;
+  stopLive();
   // 앱 세션을 지운 뒤 SSO 로그아웃으로 이동 (돌아오면 로그인 화면)
   if (r.redirect && r.redirect !== '/') location.href = r.redirect;
   else location.hash = '#/login';
@@ -125,6 +137,7 @@ async function viewLibrary() {
         <button class="btn-plain btn-sm" id="child">${me.childName ? '이름 바꾸기' : '아이 이름 정하기'}</button></div>
       <div class="spacer"></div>
       ${me.isAdmin ? '<label class="switch" style="margin:0"><input type="checkbox" id="pub"> 모두에게 공개</label>' : ''}
+      <a class="btn btn-plain" href="#/create">✨ AI 로 동화 만들기</a>
       <a class="btn btn-plain" href="#/guide">📷 ebook 만드는 법</a>
       <label class="btn"><input type="file" id="epub" accept=".epub,application/epub+zip" hidden>＋ 동화책 올리기 (EPUB)</label>
     </div>
@@ -140,7 +153,7 @@ async function viewLibrary() {
       </a>`).join('')}</div>`
     : `<div class="card empty"><div class="emoji">📚</div><p>아직 동화책이 없어요.<br>EPUB 파일로 된 동화책을 올려 주세요.</p>
       <p class="hint">집에 있는 종이 동화책은 휴대폰으로 찍어서 ebook 으로 만들 수 있어요.</p>
-      <a class="btn btn-ghost" href="#/guide">📷 ebook 만드는 법 보기</a></div>`}`;
+      <div class="row" style="justify-content:center"><a class="btn" href="#/create">✨ AI 로 동화 만들기</a><a class="btn btn-ghost" href="#/guide">📷 ebook 만드는 법 보기</a></div></div>`}`;
 
   $app.querySelector('#synth-all')?.addEventListener('click', async () => {
     try {
@@ -845,5 +858,6 @@ api('/api/me').then(r => {
   me = r.user;
   devLogin = r.devLogin;
   if (r.ssoAccountUrl) document.getElementById('nav-account').href = r.ssoAccountUrl;
+  if (me) syncAis(api, toast);
   route();
 }).catch(() => route());
